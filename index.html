@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My File Vault</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background: #0d1117;
+      color: #c9d1d9;
+    }
+    h1 { font-size: 1.5rem; }
+    .meta { color: #8b949e; font-size: 0.9rem; margin-bottom: 1.5rem; }
+    ul { list-style: none; padding: 0; }
+    li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.75rem 1rem;
+      margin-bottom: 0.5rem;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+    }
+    a { color: #58a6ff; text-decoration: none; font-weight: 500; }
+    a:hover { text-decoration: underline; }
+    .size { color: #8b949e; font-size: 0.85rem; }
+    .actions a { margin-left: 1rem; font-size: 0.85rem; }
+    .error { color: #f85149; }
+  </style>
+</head>
+<body>
+  <h1>My File Vault</h1>
+  <p class="meta">Files loaded automatically from the <code>/files</code> folder.</p>
+  <ul id="file-list">
+    <li>Loading files...</li>
+  </ul>
+
+  <script>
+    const USERNAME = "0-N-Y-X";
+    const REPO = "MATHSITE";
+    const FOLDER = "files";
+
+    const apiUrl = `https://api.github.com/repos/${USERNAME}/${REPO}/contents/${FOLDER}`;
+    const listEl = document.getElementById("file-list");
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    async function loadFiles() {
+      try {
+        const res = await fetch(apiUrl);
+        if (!res.ok) throw new Error(`GitHub API error: ${res.status}`);
+        const items = await res.json();
+
+        const files = items.filter(
+          (item) => item.type === "file" && item.name !== ".gitkeep"
+        );
+
+        if (files.length === 0) {
+          listEl.innerHTML = "<li>No files uploaded yet.</li>";
+          return;
+        }
+
+        listEl.innerHTML = files
+          .map(
+            (file) => `
+            <li>
+              <div>
+                <a href="${file.download_url}" target="_blank" rel="noopener">${file.name}</a>
+                <div class="size">${formatSize(file.size)}</div>
+              </div>
+              <div class="actions">
+                <a href="${file.download_url}" download="${file.name}">Download</a>
+                <a href="${file.html_url}" target="_blank" rel="noopener">View on GitHub</a>
+              </div>
+            </li>`
+          )
+          .join("");
+      } catch (err) {
+        listEl.innerHTML = `<li class="error">Failed to load files: ${err.message}</li>`;
+      }
+    }
+
+    loadFiles();
+  </script>
+</body>
+</html>
