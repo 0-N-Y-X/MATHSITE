@@ -13,29 +13,74 @@
       background: #0d1117;
       color: #c9d1d9;
     }
-    h1 { font-size: 1.5rem; }
-    .meta { color: #8b949e; font-size: 0.9rem; margin-bottom: 1.5rem; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+    h2 { font-size: 1.15rem; margin-top: 2rem; margin-bottom: 0.5rem; }
+    .meta { color: #8b949e; font-size: 0.9rem; margin-bottom: 1.25rem; }
+    .paste-zone {
+      border: 2px dashed #30363d;
+      background: #161b22;
+      border-radius: 8px;
+      padding: 1.5rem;
+      text-align: center;
+      color: #8b949e;
+      margin-bottom: 1rem;
+      cursor: pointer;
+    }
+    .paste-zone:focus, .paste-zone:hover {
+      border-color: #58a6ff;
+      color: #c9d1d9;
+      outline: none;
+    }
     ul { list-style: none; padding: 0; }
     li {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 1rem;
       padding: 0.75rem 1rem;
       margin-bottom: 0.5rem;
       background: #161b22;
       border: 1px solid #30363d;
       border-radius: 6px;
     }
-    a { color: #58a6ff; text-decoration: none; font-weight: 500; }
-    a:hover { text-decoration: underline; }
+    a, button.link-btn {
+      color: #58a6ff;
+      text-decoration: none;
+      font-weight: 500;
+      background: none;
+      border: none;
+      cursor: pointer;
+      font-size: inherit;
+      padding: 0;
+    }
+    a:hover, button.link-btn:hover { text-decoration: underline; }
     .size { color: #8b949e; font-size: 0.85rem; }
-    .actions a { margin-left: 1rem; font-size: 0.85rem; }
+    .actions { display: flex; gap: 1rem; align-items: center; font-size: 0.85rem; }
+    .delete-btn { color: #f85149 !important; }
     .error { color: #f85149; }
+    .thumb-row { display: flex; align-items: center; gap: 0.75rem; }
+    .thumb {
+      width: 48px;
+      height: 48px;
+      object-fit: cover;
+      border-radius: 4px;
+      border: 1px solid #30363d;
+    }
   </style>
 </head>
 <body>
   <h1>My File Vault</h1>
-  <p class="meta">Files loaded automatically from the <code>/files</code> folder.</p>
+  <p class="meta">GitHub files load from <code>/files</code>. Pasted screenshots save locally in this browser.</p>
+
+  <h2>Pasted Screenshots (Local Browser Storage)</h2>
+  <div id="paste-zone" class="paste-zone" tabindex="0">
+    Click here and press <strong>Ctrl+V</strong> (or <strong>Cmd+V</strong>) to paste a screenshot
+  </div>
+  <ul id="local-list">
+    <li>No pasted screenshots yet.</li>
+  </ul>
+
+  <h2>GitHub Repository Files</h2>
   <ul id="file-list">
     <li>Loading files...</li>
   </ul>
@@ -47,6 +92,8 @@
 
     const apiUrl = `https://api.github.com/repos/${USERNAME}/${REPO}/contents/${FOLDER}`;
     const listEl = document.getElementById("file-list");
+    const localListEl = document.getElementById("local-list");
+    const pasteZone = document.getElementById("paste-zone");
 
     function formatSize(bytes) {
       if (bytes < 1024) return `${bytes} B`;
@@ -54,6 +101,7 @@
       return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     }
 
+    // --- GitHub /files loader ---
     async function loadFiles() {
       try {
         const res = await fetch(apiUrl);
@@ -89,7 +137,106 @@
       }
     }
 
+    // --- IndexedDB for pasted screenshots ---
+    const DB_NAME = "MathsiteVaultDB";
+    const STORE_NAME = "screenshots";
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          req.result.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveScreenshot(blob) {
+      const db = await openDB();
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const name = `screenshot-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+      tx.objectStore(STORE_NAME).add({
+        name,
+        blob,
+        size: blob.size,
+        createdAt: new Date().toLocaleString()
+      });
+      return new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function deleteScreenshot(id) {
+      const db = await openDB();
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).delete(id);
+      return new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function loadLocalScreenshots() {
+      const db = await openDB();
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => {
+        const items = req.result.reverse();
+        if (items.length === 0) {
+          localListEl.innerHTML = "<li>No pasted screenshots yet.</li>";
+          return;
+        }
+        localListEl.innerHTML = "";
+        items.forEach((item) => {
+          const url = URL.createObjectURL(item.blob);
+          const li = document.createElement("li");
+          li.innerHTML = `
+            <div class="thumb-row">
+              <img class="thumb" src="${url}" alt="${item.name}" />
+              <div>
+                <a href="${url}" target="_blank" rel="noopener">${item.name}</a>
+                <div class="size">${formatSize(item.size)} · ${item.createdAt}</div>
+              </div>
+            </div>
+            <div class="actions">
+              <a href="${url}" download="${item.name}">Download</a>
+              <button class="link-btn delete-btn" data-id="${item.id}">Delete</button>
+            </div>
+          `;
+          li.querySelector(".delete-btn").addEventListener("click", async () => {
+            await deleteScreenshot(item.id);
+            loadLocalScreenshots();
+          });
+          localListEl.appendChild(li);
+        });
+      };
+    }
+
+    // Listen for paste anywhere on the page
+    document.addEventListener("paste", async (event) => {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (blob) {
+            await saveScreenshot(blob);
+            loadLocalScreenshots();
+            pasteZone.textContent = "Screenshot saved! Paste another anytime.";
+            setTimeout(() => {
+              pasteZone.innerHTML =
+                "Click here and press <strong>Ctrl+V</strong> (or <strong>Cmd+V</strong>) to paste a screenshot";
+            }, 2000);
+          }
+        }
+      }
+    });
+
     loadFiles();
+    loadLocalScreenshots();
   </script>
 </body>
 </html>
